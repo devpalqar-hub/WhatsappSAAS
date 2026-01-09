@@ -117,21 +117,21 @@ export declare class AuthService {
     } & {
         id: string;
         email: string;
+        emailVerificationToken: string | null;
+        resetPasswordToken: string | null;
         password: string;
         role: import(".prisma/client").$Enums.UserRole;
+        clientId: string | null;
         firstName: string;
         lastName: string;
         phoneNumber: string | null;
         isEmailVerified: boolean;
-        emailVerificationToken: string | null;
         emailVerificationExpiry: Date | null;
-        resetPasswordToken: string | null;
         resetPasswordExpiry: Date | null;
         isActive: boolean;
         lastLoginAt: Date | null;
         createdAt: Date;
         updatedAt: Date;
-        clientId: string | null;
     }>;
     private generateOTP;
 }
