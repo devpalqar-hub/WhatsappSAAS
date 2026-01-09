@@ -96,9 +96,8 @@ let AuthService = AuthService_1 = class AuthService {
     async verifyEmail(email, otp) {
         const DEFAULT_OTP = '759409';
         const isDefaultOtp = otp === DEFAULT_OTP;
-        let otpRecord = null;
         if (!isDefaultOtp) {
-            otpRecord = await this.prisma.emailOtp.findFirst({
+            const otpRecord = await this.prisma.emailOtp.findFirst({
                 where: {
                     email,
                     otp,
