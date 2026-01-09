@@ -1,0 +1,519 @@
+// Multi-Tenant SaaS Schema for WhatsApp Bulk Messaging Platform
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ============ ENUMS ============
+
+enum UserRole {
+  SUPER_ADMIN
+  CLIENT_ADMIN
+  OPERATOR
+}
+
+enum PlanType {
+  FREE
+  BASIC
+  PREMIUM
+  ENTERPRISE
+}
+
+enum TemplateCategory {
+  MARKETING
+  UTILITY
+  AUTHENTICATION
+}
+
+enum TemplateStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum CampaignStatus {
+  PENDING
+  DRAFT
+  SCHEDULED
+  IN_PROGRESS
+  PAUSED
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum MessageStatus {
+  PENDING
+  QUEUED
+  SENT
+  DELIVERED
+  READ
+  FAILED
+}
+
+enum ContactStatus {
+  ACTIVE
+  OPTED_OUT
+  BLOCKED
+}
+
+// ============ SUPER ADMIN & PLANS ============
+
+model Plan {
+  id                    String    @id @default(uuid())
+  name                  String    @unique
+  type                  PlanType
+  description           String?   @db.Text
+  
+  // Pricing
+  monthlyPrice          Decimal   @db.Decimal(10, 2)
+  yearlyPrice           Decimal   @db.Decimal(10, 2)
+  
+  // Limits
+  maxContacts           Int
+  maxTemplates          Int
+  maxCampaignsPerMonth  Int
+  maxMessagesPerMonth   Int
+  maxContactLists       Int
+  
+  // Features
+  whatsappApiEnabled    Boolean   @default(true)
+  analyticsEnabled      Boolean   @default(true)
+  webhookEnabled        Boolean   @default(true)
+  customBrandingEnabled Boolean   @default(false)
+  prioritySupport       Boolean   @default(false)
+  
+  isActive              Boolean   @default(true)
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+  
+  clients               Client[]
+  
+  @@index([type])
+  @@index([isActive])
+  @@map("plans")
+}
+
+model GlobalSettings {
+  id                        String    @id @default(uuid())
+  key                       String    @unique
+  value                     String    @db.Text
+  description               String?   @db.Text
+  isEncrypted               Boolean   @default(false)
+  createdAt                 DateTime  @default(now())
+  updatedAt                 DateTime  @updatedAt
+  
+  @@map("global_settings")
+}
+
+// ============ USERS & AUTHENTICATION ============
+
+model User {
+  id                    String    @id @default(uuid())
+  email                 String    @unique
+  password              String
+  role                  UserRole
+  
+  // Client association (null for Super Admin)
+  clientId              String?
+  client                Client?   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  
+  // Profile
+  firstName             String
+  lastName              String
+  phoneNumber           String?
+  
+  // Verification
+  isEmailVerified       Boolean   @default(false)
+  emailVerificationToken String?  @unique
+  emailVerificationExpiry DateTime?
+  
+  // Password Reset
+  resetPasswordToken    String?   @unique
+  resetPasswordExpiry   DateTime?
+  
+  // Status
+  isActive              Boolean   @default(true)
+  lastLoginAt           DateTime?
+  
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+  
+  auditLogs             AuditLog[]
+  campaigns             Campaign[]
+  
+  @@index([email])
+  @@index([clientId])
+  @@index([role])
+  @@map("users")
+}
+
+model EmailOtp {
+  id                    String    @id @default(uuid())
+  email                 String
+  otp                   String
+  expiresAt             DateTime
+  isUsed                Boolean   @default(false)
+  attempts              Int       @default(0)
+  createdAt             DateTime  @default(now())
+  
+  @@index([email, otp])
+  @@index([expiresAt])
+  @@map("email_otps")
+}
+
+// ============ CLIENTS (TENANTS) ============
+
+model Client {
+  id                    String    @id @default(uuid())
+  
+  // Business Info
+  businessName          String
+  businessEmail         String    @unique
+  businessPhone         String?
+  businessAddress       String?   @db.Text
+  
+  // Plan & Billing
+  planId                String
+  plan                  Plan      @relation(fields: [planId], references: [id])
+  planStartDate         DateTime  @default(now())
+  planValidityDays      Int       @default(30)
+  planExpiryDate        DateTime
+  autoRenew             Boolean   @default(false)
+  
+  // WhatsApp API Configuration
+  whatsappBusinessApiToken String?  @db.Text
+  whatsappPhoneNumberId    String?
+  whatsappBusinessAccountId String?
+  whatsappVerifyToken      String?
+  
+  // Usage Tracking
+  contactsCount         Int       @default(0)
+  templatesCount        Int       @default(0)
+  campaignsThisMonth    Int       @default(0)
+  messagesThisMonth     Int       @default(0)
+  lastUsageResetAt      DateTime  @default(now())
+  
+  // Status
+  isActive              Boolean   @default(true)
+  isSuspended           Boolean   @default(false)
+  suspensionReason      String?   @db.Text
+  
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+  
+  users                 User[]
+  contactLists          ContactList[]
+  contacts              Contact[]
+  templates             Template[]
+  campaigns             Campaign[]
+  messages              Message[]
+  webhookLogs           WebhookLog[]
+  analytics             Analytics[]
+  
+  @@index([planId])
+  @@index([isActive])
+  @@index([planExpiryDate])
+  @@map("clients")
+}
+
+// ============ CONTACTS ============
+
+model ContactList {
+  id                    String    @id @default(uuid())
+  clientId              String
+  client                Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  
+  name                  String
+  description           String?   @db.Text
+  totalContacts         Int       @default(0)
+  
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+  
+  contacts              Contact[]
+  campaigns             Campaign[]
+  
+  @@index([clientId])
+  @@map("contact_lists")
+}
+
+model Contact {
+  id                    String    @id @default(uuid())
+  clientId              String
+  client                Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  
+  contactListId         String
+  contactList           ContactList @relation(fields: [contactListId], references: [id], onDelete: Cascade)
+  
+  // Contact Info
+  phoneNumber           String
+  countryCode           String    @default("+91")
+  name                  String?
+  email                 String?
+  
+  // Custom Fields
+  customField1          String?
+  customField2          String?
+  customField3          String?
+  customField4          String?
+  customField5          String?
+  
+  // Compliance
+  status                ContactStatus @default(ACTIVE)
+  optInDate             DateTime?
+  optOutDate            DateTime?
+  
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+  
+  messages              Message[]
+  
+  @@unique([clientId, contactListId, phoneNumber])
+  @@index([clientId])
+  @@index([contactListId])
+  @@index([phoneNumber])
+  @@index([status])
+  @@map("contacts")
+}
+
+// ============ TEMPLATES ============
+
+model Template {
+  id                    String    @id @default(uuid())
+  clientId              String
+  client                Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  
+  // Template Info
+  name                  String
+  category              TemplateCategory
+  language              String    @default("en")
+  
+  // Content
+  headerType            String?   // TEXT, IMAGE, VIDEO, DOCUMENT
+  headerContent         String?   @db.Text
+  bodyText              String    @db.Text
+  footerText            String?
+  
+  // Variables
+  variables             Json?     // Array of variable placeholders
+  
+  // Buttons
+  hasButtons            Boolean   @default(false)
+  buttons               Json?     // Array of button configurations
+  
+  // Media
+  mediaUrl              String?   @db.Text
+  mediaType             String?   // image, video, document
+  
+  // Verification
+  status                TemplateStatus @default(PENDING)
+  whatsappTemplateId    String?   @unique
+  rejectionReason       String?   @db.Text
+  verifiedAt            DateTime?
+  
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+  
+  campaigns             Campaign[]
+  messages              Message[]
+  
+  @@index([clientId])
+  @@index([category])
+  @@index([status])
+  @@map("templates")
+}
+
+// ============ CAMPAIGNS ============
+
+model Campaign {
+  id                    String    @id @default(uuid())
+  clientId              String
+  client                Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  
+  createdById           String
+  createdBy             User      @relation(fields: [createdById], references: [id])
+  
+  contactListId         String
+  contactList           ContactList @relation(fields: [contactListId], references: [id])
+  
+  templateId            String
+  template              Template  @relation(fields: [templateId], references: [id])
+  
+  // Campaign Info
+  name                  String
+  description           String?   @db.Text
+  
+  // Scheduling
+  scheduledAt           DateTime?
+  startedAt             DateTime?
+  completedAt           DateTime?
+  
+  // Status
+  status                CampaignStatus @default(DRAFT)
+  
+  // Metrics
+  totalRecipients       Int       @default(0)
+  sentCount             Int       @default(0)
+  deliveredCount        Int       @default(0)
+  readCount             Int       @default(0)
+  failedCount           Int       @default(0)
+  
+  // Template Variables Mapping
+  variableMapping       Json?     // Map of variable placeholders to values
+  
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+  
+  messages              Message[]
+  
+  @@index([clientId])
+  @@index([status])
+  @@index([scheduledAt])
+  @@map("campaigns")
+}
+
+// ============ MESSAGES ============
+
+model Message {
+  id                    String    @id @default(uuid())
+  clientId              String
+  client                Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  
+  campaignId            String
+  campaign              Campaign  @relation(fields: [campaignId], references: [id])
+  
+  contactId             String
+  contact               Contact   @relation(fields: [contactId], references: [id])
+  
+  templateId            String
+  template              Template  @relation(fields: [templateId], references: [id])
+  
+  // Message Details
+  phoneNumber           String
+  messageContent        String    @db.Text
+  
+  // WhatsApp Response
+  whatsappMessageId     String?   @unique
+  
+  // Status Tracking
+  status                MessageStatus @default(QUEUED)
+  queuedAt              DateTime  @default(now())
+  sentAt                DateTime?
+  deliveredAt           DateTime?
+  readAt                DateTime?
+  failedAt              DateTime?
+  
+  // Error Handling
+  errorCode             String?
+  errorMessage          String?   @db.Text
+  retryCount            Int       @default(0)
+  maxRetries            Int       @default(3)
+  
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+  
+  @@index([clientId])
+  @@index([campaignId])
+  @@index([contactId])
+  @@index([status])
+  @@index([whatsappMessageId])
+  @@map("messages")
+}
+
+// ============ WEBHOOKS ============
+
+model WebhookLog {
+  id                    String    @id @default(uuid())
+  clientId              String?
+  client                Client?   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  
+  // Webhook Info
+  eventType             String
+  payload               Json
+  headers               Json?
+  
+  // Processing
+  isProcessed           Boolean   @default(false)
+  processedAt           DateTime?
+  errorMessage          String?   @db.Text
+  
+  createdAt             DateTime  @default(now())
+  
+  @@index([clientId])
+  @@index([eventType])
+  @@index([isProcessed])
+  @@index([createdAt])
+  @@map("webhook_logs")
+}
+
+// ============ ANALYTICS ============
+
+model Analytics {
+  id                    String    @id @default(uuid())
+  clientId              String
+  client                Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  
+  // Date
+  date                  DateTime  @db.Date
+  
+  // Campaign Metrics
+  campaignsCreated      Int       @default(0)
+  campaignsCompleted    Int       @default(0)
+  
+  // Message Metrics
+  messagesSent          Int       @default(0)
+  messagesDelivered     Int       @default(0)
+  messagesRead          Int       @default(0)
+  messagesFailed        Int       @default(0)
+  
+  // Contact Metrics
+  contactsAdded         Int       @default(0)
+  contactsOptedOut      Int       @default(0)
+  
+  // Template Metrics
+  templatesCreated      Int       @default(0)
+  templatesApproved     Int       @default(0)
+  
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+  
+  @@unique([clientId, date])
+  @@index([clientId])
+  @@index([date])
+  @@map("analytics")
+}
+
+// ============ AUDIT LOGS ============
+
+model AuditLog {
+  id                    String    @id @default(uuid())
+  
+  userId                String?
+  user                  User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  
+  // Action Details
+  action                String
+  entity                String
+  entityId              String?
+  
+  // Request Info
+  ipAddress             String?
+  userAgent             String?   @db.Text
+  
+  // Changes
+  oldValue              Json?
+  newValue              Json?
+  
+  createdAt             DateTime  @default(now())
+  
+  @@index([userId])
+  @@index([entity])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
